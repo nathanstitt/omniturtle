@@ -3,7 +3,7 @@
 use strict;
 use DBI;
 use vars qw(%c $PID);
-use lib "/home/nas/www/lib";
+use lib "/home/nas/omniturtle/lib";
 use OmniTurtle::Config;
 *c = \%OmniTurtle::Config::c;
 

@@ -1,7 +1,7 @@
 use strict;
 use vars qw($q);
 
-use lib "/home/nas/www/lib";
+use lib "/home/nas/omniturtle/lib";
 #use Apache::Status;
 #use Apache::Session::Postgres;
 

@@ -2,7 +2,7 @@ package OmniTurtle::Config;
 use strict;
 use vars qw(%c);
 
-my $base='/home/nas/www';
+my $base='/home/nas/omniturtle';
 %c = 
     (
      dir => {
