@@ -26,11 +26,11 @@ exit if (!$utils->pidfile("$c{run}/make-pdf"));
 my $dbh=$utils->make_database_connection();
 
 $utils->set_type('pending');
-
+warn "process pending" if ($opt{d});
 &make_pdf;
 
 $utils->set_type('live');
-
+warn "process live" if ($opt{d});
 &make_pdf;
 
 $dbh->disconnect;
@@ -45,8 +45,7 @@ sub make_pdf {
     my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
     $sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
 
-    while ( my ($book_id,$directory,$done_flag) = $sth->fetchrow_array ) {
-	next if ($done_flag);
+    while ( my ($book_id,$directory,$done_flag,$redo) = $sth->fetchrow_array ) {
 
 	$directory=$utils->directory(\%c,$directory);
 
@@ -63,7 +62,7 @@ sub make_pdf {
 	my $command="openjade -t tex -d $dsl#print -o $bookname.tex $xmlfile 2>&1";
 	warn $command if ($opt{d});
 	my @pdf=`$command`;
-
+	print @pdf if ($opt{d});
 	# is tex file larger than aprox 5 meg? if so there is a chance pdfjadetex will choke on it unless we do this
 	my $texsize = -s "$bookname.tex";
 	warn "$bookname.tex is $texsize bytes" if ($opt{d});
@@ -74,11 +73,16 @@ sub make_pdf {
 	}
 
 	warn "begin pdf generation" if ($opt{d});
-	`pdfjadetex $bookname.tex 2>&1`;
-	`pdfjadetex $bookname.tex 2>&1`;
-	`pdfjadetex $bookname.tex 2>&1`;
+	@pdf=`pdfjadetex $bookname.tex 2>&1`;
+	print @pdf if ($opt{d});
+	warn "first pass complete" if ($opt{d});
+	@pdf=`pdfjadetex $bookname.tex 2>&1`;
+	print @pdf if ($opt{d});
+	warn "second pass complete" if ($opt{d});
+	@pdf=`pdfjadetex $bookname.tex 2>&1`;
+	print @pdf if ($opt{d});
 	warn "finish pdf generation" if ($opt{d});
-
+	unlink 'jadetex.cfg';
 	$logtable=$utils->log_table;
 
 	$sqlstmt="insert into $logtable (book_id,error,stage,logged_date,message) values ($book_id,0,".$utils->stage.",now(),'converted to pdf (hopefully) ok')";

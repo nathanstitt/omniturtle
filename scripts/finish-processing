@@ -50,16 +50,22 @@ sub finish_processing {
     my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
     $sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
 
-    while ( my ($book_id,$directory,$email) = $sth->fetchrow_array ) {
-
+    while ( my ($book_id,$directory,$email,$redo) = $sth->fetchrow_array ) {
+	warn $directory if ($opt{d});
+	$directory=$utils->directory(\%c,$directory);
 	if ($utils->live){
-
-	    $directory=$utils->directory(\%c,$directory);
-
-	    chdir "$directory/.tmp" || die "unable to chdir to $directory/.tmp";
+            if (!chdir "$directory/.tmp"){
+            	mkdir ("$directory/.tmp") || die "unable to mkdir $directory/.tmp";
+            	chdir "$directory/.tmp" || die "unable to chdir to $directory/.tmp";
+	    }	  
 	    find(\&files,"$directory" );
 	    `mv *.pdf ../`;
 	    `mv *.html ../`;
+	    `rm -r $directory/.tmp`;
+	    $sqlstmt="update books set redo=0 where id=$book_id";
+	    if ( ! $dbh->do($sqlstmt)){
+		warn 'sql failure: '.$dbh->errstr;
+	    }
 	} else {
 	    my $message = "The document you submitted to omniturtle.com has been processed and is available for you to download at:\n";
 	    $message .= "    http://www.omniturtle.com".$c{url}{tempbooks}."/$directory/";
@@ -71,13 +77,14 @@ sub finish_processing {
 	    warn "sending email to $email" if ($opt{d});
 	    sendmail(%mail) or die $Mail::Sendmail::error;
 	    print "OK. Log says:\n", $Mail::Sendmail::log if ($opt{d});
-	}
-	$sqlstmt=$utils->mark_done($book_id,\%c);
-	warn $sqlstmt if ($opt{d});
+	    $sqlstmt=$utils->mark_done($book_id,\%c);
+	    warn $sqlstmt; #if ($opt{d});
 
-#	if ( ! $dbh->do($sqlstmt)){
-#	    warn 'sql failure: '.$dbh->errstr;
-#	}
+	    if ( ! $dbh->do($sqlstmt)){
+		warn 'sql failure: '.$dbh->errstr;
+	    }
+	}
+
     }
 }
 

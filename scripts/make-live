@@ -7,6 +7,7 @@ use lib "/home/nas/omniturtle/lib";
 use OmniTurtle::Config;
 use Cwd;
 use XML::XPath;
+use OmniTurtle::ScriptUtils;
 use Getopt::Std;
 
 my %opt = ();
@@ -14,10 +15,11 @@ getopt('f:i:d', \%opt);
 my ($copyfrom,$sqlstmt);
 
 *c = \%OmniTurtle::Config::c;
+my $utils=new OmniTurtle::ScriptUtils;
+my $dbh=$utils->make_database_connection();
 
-my $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "", "") || die "can't connect!";
 my $directory = getcwd();
-warn "Working Directoryis $directory" if ($opt{d});
+warn "Working Directory is $directory" if ($opt{d});
 
 if ($opt{i}){
     my $id=$dbh->quote($opt{i});
@@ -81,7 +83,7 @@ if (!$author_id){
 }
 
 
-$sqlstmt="insert into books (location,redo,title,author,date_submitted) values ($basedir,1,$title,$author_id,now())";
+$sqlstmt="insert into books (location,redo,title,author,date_submitted) values ($basedir,2,$title,$author_id,now())";
 warn $sqlstmt if ($opt{d});
 $dbh->do($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
 

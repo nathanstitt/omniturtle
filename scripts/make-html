@@ -44,8 +44,7 @@ sub make_html {
     my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
     $sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
 
-    while ( my ($book_id,$directory,$done_flag) = $sth->fetchrow_array ) {
-	next if ($done_flag);
+    while ( my ($book_id,$directory,$done_flag,$redo) = $sth->fetchrow_array ) {
 
 	$directory=$utils->directory(\%c,$directory);
 
@@ -59,7 +58,7 @@ sub make_html {
 	    chdir "$directory/.tmp" || die "unable to chdir to $directory/.tmp";
 	}
 	my $command = "openjade -t sgml -i html -V xml_file_name=$bookname.xml -V pdf_file_name=$bookname.pdf ";
-	$command.="-c /usr/share/sgml/docbook/dtd/4.1/docbook.cat -d $dsl#html $xmlfile 2>&1" if ($opt{d});
+	$command.=" -d $dsl#html $xmlfile 2>&1";
 	warn $command if ($opt{d});
 	`$command`;
 
