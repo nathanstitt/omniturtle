@@ -37,7 +37,7 @@ sub handler {
 
     $cgi = new CGI::Minimal;
 
-    $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "", "") || die "can't connect!";
+    my $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "www-data", "") || die "can't connect!";
 
     my $t =  Template->new
 	({
@@ -48,48 +48,44 @@ sub handler {
 	  ABSOLUTE      => 1,
 	 }) || die $Template::ERROR, "\n";
 
-    my $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "", "") || die "can't connect!";
-
-    my (%vars,$sqlstmt,$template,$errors,$directory)=(undef);
+    my (%vars,$sqlstmt,$template,$errors,$directory,$message)=(undef);
 
     my $op = $cgi->param('op');
-    if (!$op){
 
+    if ($op eq "approve"){
 
-	$sqlstmt="select book_author,id,file_location,may_use from books_pending";
-
-	my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
-
-	$sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
-	%vars=(
-	       rows	  => $sth,
-	      );
-
-	$template='books/process/review-pending.html';
-	$t->process($template, \%vars) || die $t->error();
-	$sth->finish;
+	my $book_id=$cgi->param('id');
+	$message="Book ID $book_id has been ";
+	if ($cgi->param('approve') eq "y"){
+	    $message.="approved";
+	    $sqlstmt="update books_pending set stage = 6 where id=".$dbh->quote($book_id);
+	} else {
+	    $message.="disapproved";
+	    $sqlstmt="update books_pending set stage = 5 where id=".$dbh->quote($book_id);
+	}
+	$dbh->do($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
 
     }
+    $sqlstmt="select book_title,book_author,id,file_location,date_submitted,stage from books_pending where stage < 5 order by date_submitted,stage";
 
+    my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
 
+    $sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
+    %vars=(
+	   rows	  => $sth,
+	   approve_url => '/bin/review-books?op=approve',
+	   working_base => $c{url}{tempbooks},
+	   message => $message,
+	  );
 
+    $template='books/process/review-pending.html';
+    $t->process($template, \%vars) || die $t->error();
+    $sth->finish;
+    $dbh->disconnect;
     return 'OK';
 }
 
 
 
-sub show_pending {
-
-    my $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "", "") || die "can't connect!";
-
-    my $sqlstmt="select id,file_location,may_use from books_pending";
-
-    my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
-
-    $sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
-
-    return ('books/process/review-pending.html');
-
-}
 
 1;
