@@ -1,0 +1,81 @@
+#!/usr/bin/perl -w
+
+use strict;
+use DBI;
+use vars qw(%c $PID);
+use lib "/home/nas/omniturtle/lib";
+use OmniTurtle::Config;
+use Cwd;
+use XML::XPath;
+use Getopt::Std;
+
+my %opts = ();
+getopt('f:i:', \%opts);
+my ($copyfrom,$sqlstmt);
+
+*c = \%OmniTurtle::Config::c;
+
+my $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "", "") || die "can't connect!";
+my $directory = getcwd();
+
+if ($opts{i}){
+    my $id=$dbh->quote($opts{i});
+    $sqlstmt="select file_location from books_pending where id = $id limit 1";
+    my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
+    $sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
+    ($copyfrom) = $sth->fetchrow_array;
+    $sth->finish;
+    if ($copyfrom){
+	$copyfrom=$c{dir}{tempbooks}."/$copyfrom/.tmp/file.xml";
+    } else {
+	$dbh->disconnect();
+	die "$opts{i} doesn't exist in database";
+    }
+} elsif ($opts{f}) {
+    $copyfrom = "$directory/$opts{f}";
+} else {
+    die "you didn't tell me what to copy from:\n\ti book_id";
+}
+
+if (! -e $copyfrom){
+    die "$copyfrom doesn't exist!";
+}
+
+my $filename=substr($directory,rindex($directory,'/')+1);
+
+my @output=`cp $copyfrom $directory/$filename.xml 2>&1`;
+
+$directory=~s/$c{dir}{books}//g;
+$directory=$dbh->quote($directory);
+
+$sqlstmt="select id from books where location = $directory";
+my $exists_flag=$dbh->selectrow_array($sqlstmt);
+if ($exists_flag){
+    print  "A book already exists in this location.  I'm marking it to be redone, but will not overwrite it!\n";
+    $sqlstmt="update books set redo=1 where id = $exists_flag";
+    $dbh->do($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
+    $dbh->disconnect();
+    exit;
+}
+
+my $xp = XML::XPath->new(filename => "$directory/$filename.xml");
+my $title = $dbh->quote($xp->findvalue('/book/bookinfo/title')); # find the title
+my $first_name = $dbh->quote($xp->findvalue('/book/bookinfo/author/firstname'));
+my $last_name= $dbh->quote($xp->findvalue('/book/bookinfo/author/surname'));
+my $middle_name= $dbh->quote($xp->findvalue('/book/bookinfo/author/othername'));
+
+$sqlstmt="select id from authors where upper(last_name) = ".uc($last_name)." and upper(first_name) = ".uc($first_name);
+my $author_id=$dbh->selectrow_array($sqlstmt);
+if (!$author_id){
+    $sqlstmt="insert into authors (last_name,first_name,middle_name) values ($last_name,$first_name,$middle_name)";
+    $dbh->do($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
+    $sqlstmt = "select currval('authors_seq')";
+    $author_id = $dbh->selectrow_array($sqlstmt);
+}
+
+
+$sqlstmt="insert into books (location,redo,title,author,date_submitted) values ($directory,1,$title,$author_id)";
+
+$dbh->do($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
+
+$dbh->disconnect();

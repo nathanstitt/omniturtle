@@ -1,75 +1,99 @@
-#!/usr/bin/perl
+#!/usr/bin/perl -w
 
 use strict;
 use DBI;
 use vars qw(%c $PID);
 use lib "/home/nas/omniturtle/lib";
 use OmniTurtle::Config;
+use OmniTurtle::ScriptUtils;
+use Getopt::Std;
+
+my $utils=new OmniTurtle::ScriptUtils;
 *c = \%OmniTurtle::Config::c;
 
-# A bit of code to make sure we don't trample all over ourselves
-if (-e "$c{run}/make-pdf"){
-    open (PIDFILE, "$c{run}/make-pdf") || die "unable to open to pid file $c{run}/make-pdf";
-    my $running = <PIDFILE>;
-    close PIDFILE;
-    my $still_going=`ps ax|awk  '{ print \$1 }' |grep $running 2>&1`;
-    if (!$still_going){
-	warn "We seem to have met an untimely demise while running earlier.. pid was $running";
-    } else {
-	exit 0;
-    }
+my %opt = ();
+my ($logtable,$sqlstmt,$dsl,$xmlfile,$bookname) = ();
+getopt('t:d', \%opt);
+
+if (($opt{t} ne "l") && ($opt{t} ne "p")){
+    print  "you didn't tell me if this is a pending or live job:\n\t-t l = live job\n\t-t p = pending job\n";
+    exit;
 }
 
-open (PIDFILE, ">$c{run}/make-pdf") || die "unable to write to pid file $c{run}/make-pdf";
-print PIDFILE $$;
-close PIDFILE;
+exit if (!$utils->pidfile("$c{run}/make-$opt{t}-pdf"));
 
+my $dbh=$utils->make_database_connection();
 
-my $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "", "") || die "can't connect!";
-
-my $sqlstmt="select id,file_location from books_pending where stage = 2";
-
+if ($opt{t} eq "p"){
+    $sqlstmt="select id,file_location from books_pending where stage = 2";
+    $logtable="books_pending_log";
+    $dsl = $c{scripts}{pending}{dsl};
+} else {
+    $sqlstmt="select id,location from books where redo=1";
+    $logtable="books_log";
+    $dsl = $c{scripts}{live}{dsl};
+}
+warn $sqlstmt if ($opt{d});
 my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
 
 $sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
 while ( my ($book_id,$directory) = $sth->fetchrow_array ) {
-    $sqlstmt="select error from books_pending_log where book_id=$book_id and error=3";
-    my $sth2 = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
-    $sth2->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
-    my ($error_flag) = $sth2->fetchrow_array;
-    $sth2->finish;
-    next if ($error_flag);
-
-    $directory=$c{dir}{tempbooks}."/$directory";
-
-    chdir "$directory/.tmp" || die "unable to chdir to $directory/.tmp";
-    my $command="openjade -t tex -d ".$c{dir}{conf}."/pending.dsl#print -o file.tex file.xml 2>&1";
-    my @pdf=`$command`;
-
-    if (scalar (@pdf) < 2){
-	    `pdfjadetex file.tex 2>&1`;
-	    `pdfjadetex file.tex 2>&1`;
-	    `pdfjadetex file.tex 2>&1`;
-	    $sqlstmt="insert into books_pending_log (book_id,error,stage,logged_date,message) values ($book_id,0,2,now(),'converted to pdf ok')";
+    warn "rebuilding book id: $book_id in $directory" if ($opt{d});
+    if ($opt{t} eq "l"){
+	$directory=$c{dir}{books}.$directory if ($opt{t} eq "l");
+	$bookname=substr($directory,rindex($directory,'/')+1);
+	$xmlfile="../$bookname.xml";
+	$sqlstmt="select book_id from books_redo_log where stage=1 and book_id=$book_id";
+	warn $sqlstmt if ($opt{d});
+	my $already_done_it=$dbh->selectrow_array($sqlstmt);
+	next if ( $already_done_it );
     } else {
-	my $error=undef;
-	while (@pdf) { 
-	    ($error .= $_) =~ s/\'//g;
-	}
-	$sqlstmt="insert into books_pending_log (book_id,error,stage,logged_date,message) values ($book_id,3,2,now(),'$error')";
+	$bookname="file.xml";
+	$directory=$c{dir}{tempbooks}."/$directory";
+	$xmlfile="../file.xml";
     }
+
+    if (!chdir "$directory/.tmp"){
+	mkdir ("$directory/.tmp") || die "unable to mkdir $directory/.tmp";
+	chdir "$directory/.tmp" || die "unable to chdir to $directory/.tmp";
+    }
+
+    my $command="openjade -t tex -d $dsl#print -o $bookname.tex $xmlfile 2>&1";
+    warn $command if ($opt{d});
+    my @pdf=`$command`;
+    # is tex file larger than aprox 5 meg? if so there is a chance pdfjadetex will choke on it unless we do this
+    my $texsize = -s "$bookname.tex";
+    warn "$bookname.tex is $texsize bytes" if ($opt{d});
+    if ($texsize > 5000000){
+	open (FILE,">jadetex.cfg") || die "unable to open jadetex.cfg for write";
+	print FILE "\LabelElementsfalse";
+	close FILE;
+    }
+    warn "begin pdf generation" if ($opt{d});
+    `pdfjadetex $bookname.tex 2>&1`;
+    `pdfjadetex $bookname.tex 2>&1`;
+    `pdfjadetex $bookname.tex 2>&1`;
+    warn "finish pdf generation" if ($opt{d});
+    $sqlstmt="insert into $logtable (book_id,error,stage,logged_date,message) values ($book_id,0,2,now(),'converted to pdf (hopefully) ok')";
     if ( ! $dbh->do($sqlstmt)){
 	warn $sqlstmt."\n".$dbh->errstr;
     }
-    $sqlstmt = "update books_pending set stage = 3 where id=$book_id";
+
+     if ($opt{t} eq "l"){
+	 $sqlstmt="insert into books_redo_log (book_id,stage,logged_date) values ($book_id,1,now())";
+	 `move $bookname.pdf ../`;
+     } else {
+	 $sqlstmt = "update books_pending set stage = 3 where id=$book_id";
+	 unlink "$directory/index.html" || warn "unable to unlink ".$c{files}{processing}."$directory/index.html";
+	 link $c{files}{processing}."/stage3.html","$directory/index.html" || warn "unable to link ".$c{files}{processing}."/stage1.html to $directory/index.html";
+     }
     if ( ! $dbh->do($sqlstmt)){
 	warn $sqlstmt."\n".$dbh->errstr;
     }
-    unlink qw(file.aux file.log file.tex file.spec file.pdf file.out) || warn "ran into proplems unlinking some files!";
-    unlink "$directory/index.html" || warn "unable to unlink ".$c{files}{processing}."$directory/index.html";
-    link $c{files}{processing}."/stage3.html","$directory/index.html" || warn "unable to link ".$c{files}{processing}."/stage1.html to $directory/index.html";
+    unlink ( "$bookname.aux","$bookname.tex", "$bookname.log", "$bookname.out" ) || warn "ran into proplems unlinking some files!";
 }
+
 $sth->finish();
 $dbh->disconnect;
 
-unlink "$c{run}/make-pdf" || warn "unable to unlink pid file!";
+unlink "$c{run}/make-$opt{t}-pdf" || warn "unable to unlink pid file!";
