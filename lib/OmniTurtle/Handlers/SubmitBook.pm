@@ -33,10 +33,9 @@ sub handler {
 
      $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "", "") || die "can't connect!";
 
-
     my $t =  Template->new
 	({
-	  INCLUDE_PATH  => $c{dir}{tempplates},
+	  INCLUDE_PATH  => $c{dir}{templates},
 	  EVAL_PERL	=> 1,
 	  COMPILE_DIR	=> $c{dir}{compile_to},
 	  COMPILE_EXT	=> '.temp',
