@@ -48,8 +48,9 @@ while ( my ($book_id,$directory) = $sth->fetchrow_array ) {
     if ( ! $dbh->do($sqlstmt)){
 	warn $sqlstmt."\n".$dbh->errstr;
     }
-    unlink $c{files}{processing}."$directory/index.html" || die "unable to unlink ".$c{files}{processing}."$directory/index.html";
-    link $c{files}{processing}."/stage2.html","$directory/index.html" || die "unable to link ".$c{files}{processing}."/stage1.html to $directory/index.html";
+    warn $c{files}{processing}."$directory/index.html";
+    unlink "$directory/index.html" || warn "unable to unlink $directory/index.html";
+    link $c{files}{processing}."/stage2.html","$directory/index.html" || warn "unable to link ".$c{files}{processing}."/stage1.html to $directory/index.html";
 }
 
 $sth->finish();
