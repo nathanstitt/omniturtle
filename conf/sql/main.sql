@@ -66,7 +66,7 @@ drop table books;
 create table books 
 ( 
  id integer default nextval('books_seq') primary key,		-- id column
- location varchar(50) not null,					-- the directory where the book is located
+ location varchar(150) not null,					-- the directory where the book is located
  redo smallint not null,					-- what stage are we in processing
  title varchar(60) not null,
  author integer references authors(id)
