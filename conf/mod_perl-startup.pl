@@ -1,5 +1,5 @@
-use strict;
-use vars qw($q);
+#use strict;
+#use vars qw($q);
 
 use lib "/home/nas/omniturtle/lib";
 #use Apache::Status;
