@@ -20,6 +20,7 @@ my $PARANOID = 1;
 use strict;
 use Data::Dumper;
 use CGI::Minimal;
+CGI::Minimal::max_read_size(12000000);
 use Template;
 use OmniTurtle::Text2XML;
 use OmniTurtle::Config ();
@@ -29,9 +30,19 @@ use vars qw(%c $cgi $dbh);
 
 sub handler {
     my $r = shift;
-     $cgi = new CGI::Minimal;
+    $r->content_type('text/html');
+    $r->send_http_header;
 
-     $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "", "") || die "can't connect!";
+    # becouse we will potentially muck about with multiple huge files, we scedule this child for killing
+    $r->child_terminate;
+
+    $cgi = new CGI::Minimal;
+    if ($cgi->truncated) {
+	&scream_about_bad_form;
+	return 'OK';
+    }
+
+    $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "www-data", "") || die "can't connect!";
 
     my $t =  Template->new
 	({
@@ -46,7 +57,9 @@ sub handler {
     my (%vars,$template,$errors,$directory)=(undef);
 
     if ($cgi->param('submit') eq 'Process'){
+
 	($directory,$errors)=&new_book($cgi->param('username'));
+
 	if (scalar (@{$errors})){
 	    $template='books/process/errors.html';
 
@@ -65,11 +78,16 @@ sub handler {
 	}
     }
 
-    $r->content_type('text/html');
-    $r->send_http_header;
     $t->process($template, \%vars) || die $t->error();
+    $dbh->disconnect;
 
     return 'OK';
+
+}
+
+sub scream_about_bad_form {
+    print "<html><h2>Sorry, but your doc were somehow scrambled while being submitted.  Once cause of this is that the size of both your spec file and main file was larger than 10 megabytes.</h2></html>";
+
 }
 
 sub _rand_name {
@@ -84,9 +102,16 @@ sub _rand_name {
 sub new_book {
     my $user=shift;
 
-    my ($directory,$tempdir,$x,@errors)=(undef);
+    my ($directory,$tempdir,$x,@errors, $book_author, $book_title)=(undef);
+
     ($directory = $user) =~ s/\W//g;
     $directory.='-'.&_rand_name(6);
+
+    if ((!$cgi->param('useremail')) || (!$user)){
+	push @errors,'Email address was not given' if (!$cgi->param('useremail'));
+	push @errors,'Name was not given' if (!$user);
+	return ($directory,\@errors);
+    }
 
     $tempdir   = $c{dir}{tempbooks}."/$directory";
 
@@ -101,49 +126,59 @@ sub new_book {
 	die "unable to find proper temp dir for xml file.  Tried $tempdir";
     }
 
-    open (SPEC_FILE,">$tempdir/.tmp/file.spec") || die "unable to write to $tempdir/.tmp/file.spec";
-    print SPEC_FILE $cgi->param('specfile');
-    close (SPEC_FILE);
-
     open (BOOK_FILE,">$tempdir/.tmp/file.book") || die "unable to write to $tempdir/.tmp/file.book";
     print BOOK_FILE $cgi->param('mainfile');
     close (BOOK_FILE);
 
-    my $t=new OmniTurtle::Text2XML
-	( 'spec' => "$tempdir/.tmp/file.spec",
-	  'book' => "$tempdir/.tmp/file.book",
-	  'xml'  => "$tempdir/.tmp/file.xml",
-	);
-
-    if ((!$t->isvalid) || (!$cgi->param('useremail') || (!$user))){
-	foreach ($t->errors){
-	    push @errors, "Spec file: $_";
-	}
-	push @errors,'Email address was not given' if (!$cgi->param('useremail'));
-	push @errors,'Name was not given' if (!$user);
+    if (!$cgi->param('specfile')){
+warn "no spec file";
+	$book_author="unknown";
+	$book_title="unknown";
+	link "$tempdir/.tmp/file.book","$tempdir/.tmp/file.xml" || die "unable to link $tempdir/.tmp/file.book to $tempdir/.tmp/file.xml";
     } else {
-	$t->transform;
-	link $c{files}{processing}."/stage1.html","$tempdir/index.html" || die "unable to link ".$c{files}{processing}."/stage1.html to $tempdir/index.html";
-	my $book_author=$t->author_first_name.' '.$t->author_other_name.' '.$t->author_last_name;
-	my $sqlstmt="insert into books_pending
+warn "have spec file";
+	open (SPEC_FILE,">$tempdir/.tmp/file.spec") || die "unable to write to $tempdir/.tmp/file.spec";
+	print SPEC_FILE $cgi->param('specfile');
+	close (SPEC_FILE);
+
+	my $t=new OmniTurtle::Text2XML
+	    ( 'spec' => "$tempdir/.tmp/file.spec",
+	      'book' => "$tempdir/.tmp/file.book",
+	      'xml'  => "$tempdir/.tmp/file.xml",
+	    );
+
+	if (!$t->isvalid){
+	    foreach ($t->errors){
+		push @errors, "Spec file: $_";
+	    }
+
+	} else {
+	    $t->transform;
+	    $book_author=$t->author_first_name.' '.$t->author_other_name.' '.$t->author_last_name;
+	    $book_title=$t->book_title;
+	}
+    }
+
+    link $c{files}{processing}."/stage1.html","$tempdir/index.html" || die "unable to link ".$c{files}{processing}."/stage1.html to $tempdir/index.html";
+
+    my $sqlstmt="insert into books_pending
             (user_name,user_email,book_author,book_title,file_location,may_use,stage,date_submitted)
         values
             (".$dbh->quote($user).
             ",".$dbh->quote($cgi->param('useremail')).
             ",".$dbh->quote($book_author).
-            ",".$dbh->quote($t->book_title).
+            ",".$dbh->quote($book_title).
             ",'$directory'";
 
-	if ($cgi->param('mayuse')){
-	    $sqlstmt.=",1";
-	} else {
-	    $sqlstmt.=",0";
-	}
-	$sqlstmt.=",1,now())";
+    if ($cgi->param('mayuse')){
+	$sqlstmt.=",1";
+    } else {
+	$sqlstmt.=",0";
+    }
+    $sqlstmt.=",1,now())";
 
-	if ( ! $dbh->do($sqlstmt)){
-	    push (@errors,"SQL ERROR Encountered with $sqlstmt:".$dbh->errstr);
-	}
+    if ( ! $dbh->do($sqlstmt)){
+	push (@errors,"SQL ERROR Encountered with $sqlstmt:".$dbh->errstr);
     }
 
     return ($directory,\@errors);
