@@ -11,6 +11,8 @@ my $base='/home/nas/omniturtle';
 	     conf	 => "$base/conf",
 	     templates   => "$base/templates",
 	     compile_to  => "$base/compiled-templates",
+	     docroot     => "$base/html",
+	     books       => "$base/html/books",
             },
      user => {
 	      uid   => 1000,
@@ -32,6 +34,14 @@ my $base='/home/nas/omniturtle';
 	      },
      run   =>  "$base/run",
      dsl   =>  "$base/conf/omniturtle.dsl",
+     scripts => {
+		 pending =>  {
+			      dsl => "$base/conf/pending.dsl",
+			     },
+		 live => {
+			  dsl => "$base/conf/live.dsl",
+			 },
+		},
 
 );
 
