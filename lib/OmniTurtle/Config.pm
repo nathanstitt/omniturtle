@@ -33,6 +33,7 @@ my $base='/home/nas/omniturtle';
      files => {
 	       processing => "$base/html/books/generic-pages",
 	       default_header => "$base/templates/books/default-header.html",
+	       index_template => "$base/templates/books/dir-index.html",
 	      },
      run   =>  "$base/run",
      dsl   =>  "$base/conf/omniturtle.dsl",
@@ -44,7 +45,7 @@ my $base='/home/nas/omniturtle';
 			  dsl => "$base/conf/live.dsl",
 			 },
 		},
-
+     ignoredirs => '(\.|\.\.|working|generic-pages|^\.)',
 );
 
 

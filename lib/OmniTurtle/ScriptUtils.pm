@@ -79,14 +79,13 @@ sub stage {
 
 sub upperlinks {
     my ($self,$file,$c) = @_;
+    my $url_base=$c->{url}{books};
     $file=~s/$c->{dir}{books}//;
     my ($new_header,$url,$link)=();
     my @links=split /\//,$file;
-    my $url_base=$c->{url}{books};
     my ($book,$collection)=($links[2],$links[1]);
-warn $book,$collection;
     foreach (@links){
-	next if ((!m/\w/) || (m/\.html$/));
+	next if ((!m/\w/) || (m/\.html$/)|| (m/\.tmp$/));
 	if ($url){
 	    $url.="$_/";
 	} else {
@@ -99,69 +98,105 @@ warn $book,$collection;
 	$link.="<a href=\"$url\">$_</a>";
     }
     $new_header.="&nbsp;&nbsp;::&nbsp;&nbsp;$link" if $link;
-
     return ($new_header,$book,$collection);
 }
 
-sub make_html_links {
-    my ($self,$file,$replacement,$c) = @_;
-    undef $/;
 
+sub make_index_page {
+    my ($self,$dir,$c) = @_;
+    my ($list,$base)=();
+    my ($new_header,$book,$collection)=$self->upperlinks($c->{dir}{books}."$dir/index.html",$c);
+    undef $/;
+    my $template=$c->{files}{index_template};
+    open (FILE,$template) || die "can't open directory template $template";
+    $template=<FILE>;  # yes I know I am stupidly reusing the same varible!  Leave me alone fools!
+    close (FILE);
+    opendir(DIR, $c->{dir}{books}."$dir") or die "can't opendir ".$c->{dir}{books}."/$dir: $!";
+    ($base=$dir)=~s/$c->{dir}{books}//;
+    while (defined(my $file = readdir(DIR))) {
+	if ((-d $c->{dir}{books}."$dir/$file") && ($file!~m/$c->{ignoredirs}/)){
+	    $list.="<dt><a HREF=\"$file/\">";
+	    $file=~s/_/ /g;
+	    $list.="$file</a></dt>\n";
+	}
+    }
+    closedir(DIR);
+    if ($list) {
+	$template=~s/\*toc\*/$list/;
+    } else {
+	$template=~s/\*toc\*//;
+    }
+    $new_header='' if (!$new_header);
+    $template=~s/\*upperlinks\*/$new_header/;
+    if ($collection=~m/index.html/){
+	$template=~s/\*collection\*/$c->{url}{books}/;
+	$collection = "Books";
+    } else {
+	$template=~s/\*collection\*/$collection/;
+	$collection=~s/_/ /g;
+    }
+    $template=~s/\*title\*/$collection/g;
+    open (FILE,">".$c->{dir}{books}."$dir/index.html.tmp")  || die "can't open directory index $dir/index.html.tmp";
+    print FILE $template;
+    close FILE;
+    my $command=$c->{dir}{books}."$dir/index.html.tmp ".$c->{dir}{books}."$dir/index.html";
+    `mv $command`;
+    unlink 'index.html.tmp' || die "can't unlink index.html.tmp";
+}
+
+sub make_index_pages {
+    my ($self,$file,$c) = @_;
+    my ($dir,$base)=();
+    $dir=$c->{dir}{books}.'/';
+    $file=~s/$dir//;
+    my @links=split /\//,$file;
+    foreach my $url (@links){
+	next if ($url=~m/\.html$/);
+	$base.="/$url";
+	$self->make_index_page($base,$c);
+    }
+    $self->make_index_page('',$c);
+}
+
+sub make_html_links {
+    my ($self,$file,$template,$c) = @_;
+    my $replacement=$$template;
+    undef $/;
     my ($upperlink,$book,$collection) = $self->upperlinks($file,$c);
     $book=$c->{url}{books}."/$collection/$book/";
     $collection=$c->{url}{books}."/$collection/";
-
-    $$replacement=~s/\*upperlinks\*/$upperlink/;
-    $$replacement=~s/\*book\*/$book/;
-    $$replacement=~s/\*collection\*/$collection/;
+    $replacement=~s/\*upperlinks\*/$upperlink/;
+    $replacement=~s/\*book\*/$book/;
+    $replacement=~s/\*collection\*/$collection/;
     open (FILE,$file) || die "unable to read in $file";
     my $whole_file = <FILE>;               # 'slurp' mode
     close FILE;
-    $whole_file=~s/(\<BODY.*?\>).*?(\<DIV.*CLASS=\"(NAVHEADER|BOOK)\")/$1$$replacement$2/s;
+    $whole_file=~s/(\<BODY.*?\>).*?(\<DIV.*CLASS=\"(NAVHEADER|BOOK)\")/$1$replacement$2/s;
     open (FILE,">$file.tmp") || die "unable to open $file.tmp for write";
     print FILE $whole_file;               # 'slurp' mode
     close FILE;
     `mv $file.tmp $file`;
+
+    substr($file,rindex($file,'/'))='';
+    substr($file,rindex($file,'/'))='';
+    $self->make_index_pages($file,$c);
 }
-
-# perl -00pe    's/(\<BODY.*?\>).*?(\<DIV.*CLASS)/$1 TEST $2/s' test.test
-
-#><BODY
-#CLASS="chapter"
-#BGCOLOR="#FFFFFF"
-#TEXT="#000000"
-#LINK="#0000FF"
-#VLINK="#840084"
-#ALINK="#0000FF"
-#><DIV
-#CLASS="NAVHEADER"
 
 sub loop_through {
     my ($self) = @_;
     my $sqlstmt;
     $self->{stage}=~s/\D//g;
-    if ($self->{stage} == 4){
-	if ($self->{'live'}) {
-	    $sqlstmt="select books.id,books.location,books_redo_log.book_id as done
-                  from books left outer join books_redo_log on books.id = books_redo_log.book_id
-                  and books_redo_log.stage =".$self->{stage};
-	} else {
-	    $sqlstmt="select id,file_location,user_email from books_pending where stage =".$self->{stage};
-	}
+    if ($self->{'live'}) {
+	$sqlstmt="select books.id,books.location,books.redo as done from books where redo = ".$self->{stage};
     } else {
-	if ($self->{'live'}) {
-	    $sqlstmt="select books.id,books.location,books_redo_log.book_id as done
-                  from books left outer join books_redo_log on books.id = books_redo_log.book_id
-                  and books_redo_log.stage =".$self->{stage};
-	} else {
-	    $sqlstmt="select id,file_location,0 from books_pending where stage =".$self->{stage};
-	}
+	$sqlstmt="select id,file_location,user_email from books_pending where stage =".$self->{stage};
     }
     return $sqlstmt;
 }
 
 sub directory {
     my ($self,$c,$directory) = @_;
+
     if ($directory){
 	$directory=~s/^\///;
 	if ($self->{'live'}) {
@@ -170,7 +205,6 @@ sub directory {
 	    $directory = $c->{dir}{tempbooks}."/$directory";
 	}
 	$self->{'directory'}=$directory;
-warn $self->{'directory'};
     }
     return $self->{'directory'};
 }
@@ -218,15 +252,16 @@ sub log_table {
 
 sub mark_done{
      my ($self,$book_id,$c) = @_;
+
      if ($self->{'live'}) {
-	 return "insert into books_redo_log (book_id,stage,logged_date) values ($book_id,".$self->{'stage'}.",now())";
+	 return "update books set redo = ".($self->{'stage'}+1)." where id = $book_id";
      } else {
 	 unlink $self->{'directory'}."/index.html" || warn "unable to unlink ".$self->{'directory'};
 	 link $c->{files}{processing}."/stage".$self->stage.".html",$self->{'directory'}."/index.html" 
 	     || warn "unable to link ".$c->{files}{processing}."/stage".$self->stage.".html to ".$self->{'directory'}."/index.html";
-	 return "update books_pending set stage = ".$self->{stage}." where id=$book_id";
+	 return "update books_pending set stage = ".($self->{stage}+1)." where id=$book_id";
      }
 }
 
 
-1; 
+1;
