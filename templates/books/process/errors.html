@@ -1,0 +1,14 @@
+<html>
+<head>
+<title>New Book</title>
+</head>
+<body bgcolor=white>
+I'm sorry [% user %], but I do not have all the information I need in order to procedd.  The missing elements are listed below:
+<ul>
+[% FOREACH error = errors %]
+<li>[% error %]
+[% END %]
+</ul>
+Please click back on your browser and correct.
+</body>
+

@@ -1,0 +1,58 @@
+#!/usr/bin/perl
+
+use strict;
+use DBI;
+use vars qw(%c $PID);
+use lib "/home/nas/www/lib";
+use OmniTurtle::Config;
+*c = \%OmniTurtle::Config::c;
+
+# A bit of code to make sure we don't trample all over ourselves
+if (-e "$c{run}/validate-xml"){
+    open (PIDFILE, "$c{run}/validate-xml") || die "unable to open to pid file $c{run}/validate-xml";
+    my $running = <PIDFILE>;
+    close PIDFILE;
+    my $still_going=`ps ax|awk  '{ print \$1 }' |grep $running 2>&1`;
+    if (!$still_going){
+	warn "We seem to have met an untimely demise while running earlier.. pid was $running";
+    } else {
+	exit 0;
+    }
+}
+
+open (PIDFILE, ">$c{run}/validate-xml") || die "unable to write to pid file $c{run}/validate-xml";
+print PIDFILE $$;
+close PIDFILE;
+
+
+my $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "", "") || die "can't connect!";
+
+my $sqlstmt="select id,file_location from books_pending where stage = 1";
+
+my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
+
+$sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
+while ( my ($book_id,$directory) = $sth->fetchrow_array ) {
+    $directory=$c{dir}{tempbooks}."/$directory";
+    my $validate=`onsgmls -wxml -gues $directory/.tmp/file.xml 2>&1`;
+    if ($validate){
+	$validate=$dbh->quote($validate);
+	$sqlstmt="insert into books_pending_log (book_id,error,stage,logged_date,message) values ($book_id,3,1,now(),$validate)";
+    } else {
+	$sqlstmt="insert into books_pending_log (book_id,error,stage,logged_date,message) values ($book_id,0,1,now(),'validated ok')";
+    }
+     if ( ! $dbh->do($sqlstmt)){
+	 warn $sqlstmt."\n".$dbh->errstr;
+     }
+    $sqlstmt = "update books_pending set stage = 2 where id=$book_id";
+    if ( ! $dbh->do($sqlstmt)){
+	warn $sqlstmt."\n".$dbh->errstr;
+    }
+    unlink $c{files}{processing}."$directory/index.html" || die "unable to unlink ".$c{files}{processing}."$directory/index.html";
+    link $c{files}{processing}."/stage2.html","$directory/index.html" || die "unable to link ".$c{files}{processing}."/stage1.html to $directory/index.html";
+}
+
+$sth->finish();
+$dbh->disconnect;
+
+unlink "$c{run}/validate-xml" || warn "unable to unlink pid file!";

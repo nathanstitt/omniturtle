@@ -1,0 +1,71 @@
+#!/usr/bin/perl
+
+use strict;
+use DBI;
+use vars qw(%c $PID);
+use lib "/home/nas/www/lib";
+use OmniTurtle::Config;
+use Config::General;
+
+our($opt_d);
+
+*c = \%OmniTurtle::Config::c;
+
+# A bit of code to make sure we don't trample all over ourselves
+if (-e "$c{run}/make-html"){
+    open (PIDFILE, "$c{run}/make-html") || die "unable to open to pid file $c{run}/make-html";
+    my $running = <PIDFILE>;
+    close PIDFILE;
+    my $still_going=`ps ax|awk  '{ print \$1 }' |grep $running 2>&1`;
+    if (!$still_going){
+	warn "We seem to have met an untimely demise while running earlier.. pid was $running";
+    } else {
+	exit 0;
+    }
+}
+
+open (PIDFILE, ">$c{run}/make-html") || die "unable to write to pid file $c{run}/make-html";
+print PIDFILE $$;
+close PIDFILE;
+
+
+my $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "", "") || die "can't connect!";
+
+my $sqlstmt="select id,file_location,book_title from books_pending where stage = 3";
+my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
+$sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
+
+while ( my ($book_id,$directory,$title) = $sth->fetchrow_array ) {
+
+    warn "working on $book_id: $directory";
+    $title=~s/ /_/g;
+    $title=~s/\W//g;
+
+    $directory=$c{dir}{tempbooks}."/$directory";
+
+    chdir "$directory/.tmp" || die "unable to chdir to $directory/.tmp";
+    my $command = "openjade -t sgml -i html -c /usr/share/sgml/docbook/dtd/4.1/docbook.cat -d ".$c{dir}{conf}."/pending.dsl#html file.xml 2>&1";
+    my @html=`$command`;
+    if (scalar (@html) < 2){
+	    $sqlstmt="insert into books_pending_log (book_id,error,stage,logged_date,message) values ($book_id,0,3,now(),'converted to html ok')";
+    } else {
+	my $error=undef;
+	foreach (@html) { 
+	    ($error .= $_) =~ s/\'//g;
+	}
+	$sqlstmt="insert into books_pending_log (book_id,error,stage,logged_date,message) values ($book_id,3,3,now(),'$error')";
+    }
+    if ( ! $dbh->do($sqlstmt)){
+	warn $sqlstmt."\n".$dbh->errstr;
+    }
+    $sqlstmt = "update books_pending set stage = 4 where id=$book_id";
+    if ( ! $dbh->do($sqlstmt)){
+	warn $sqlstmt."\n".$dbh->errstr;
+    }
+    unlink $c{files}{processing}."$directory/index.html" || die "unable to unlink ".$c{files}{processing}."$directory/index.html";
+    link $c{files}{processing}."/stage4.html","$directory/index.html" || die "unable to link ".$c{files}{processing}."/stage1.html to $directory/index.html";
+}
+$sth->finish();
+$dbh->disconnect;
+
+unlink "$c{run}/make-html" || warn "unable to unlink pid file!";

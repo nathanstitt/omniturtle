@@ -1,0 +1,75 @@
+#!/usr/bin/perl
+
+use strict;
+use DBI;
+use vars qw(%c $PID);
+use lib "/home/nas/www/lib";
+use OmniTurtle::Config;
+*c = \%OmniTurtle::Config::c;
+
+# A bit of code to make sure we don't trample all over ourselves
+if (-e "$c{run}/make-pdf"){
+    open (PIDFILE, "$c{run}/make-pdf") || die "unable to open to pid file $c{run}/make-pdf";
+    my $running = <PIDFILE>;
+    close PIDFILE;
+    my $still_going=`ps ax|awk  '{ print \$1 }' |grep $running 2>&1`;
+    if (!$still_going){
+	warn "We seem to have met an untimely demise while running earlier.. pid was $running";
+    } else {
+	exit 0;
+    }
+}
+
+open (PIDFILE, ">$c{run}/make-pdf") || die "unable to write to pid file $c{run}/make-pdf";
+print PIDFILE $$;
+close PIDFILE;
+
+
+my $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "", "") || die "can't connect!";
+
+my $sqlstmt="select id,file_location from books_pending where stage = 2";
+
+my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
+
+$sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
+while ( my ($book_id,$directory) = $sth->fetchrow_array ) {
+    $sqlstmt="select error from books_pending_log where book_id=$book_id and error=3";
+    my $sth2 = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
+    $sth2->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
+    my ($error_flag) = $sth2->fetchrow_array;
+    $sth2->finish;
+    next if ($error_flag);
+
+    $directory=$c{dir}{tempbooks}."/$directory";
+
+    chdir "$directory/.tmp" || die "unable to chdir to $directory/.tmp";
+    my $command="openjade -t tex -d ".$c{dir}{conf}."/pending.dsl#print -o file.tex file.xml 2>&1";
+    my @pdf=`$command`;
+
+    if (scalar (@pdf) < 2){
+	    `pdfjadetex file.tex 2>&1`;
+	    `pdfjadetex file.tex 2>&1`;
+	    `pdfjadetex file.tex 2>&1`;
+	    $sqlstmt="insert into books_pending_log (book_id,error,stage,logged_date,message) values ($book_id,0,2,now(),'converted to pdf ok')";
+    } else {
+	my $error=undef;
+	while (@pdf) { 
+	    ($error .= $_) =~ s/\'//g;
+	}
+	$sqlstmt="insert into books_pending_log (book_id,error,stage,logged_date,message) values ($book_id,3,2,now(),'$error')";
+    }
+    if ( ! $dbh->do($sqlstmt)){
+	warn $sqlstmt."\n".$dbh->errstr;
+    }
+    $sqlstmt = "update books_pending set stage = 3 where id=$book_id";
+    if ( ! $dbh->do($sqlstmt)){
+	warn $sqlstmt."\n".$dbh->errstr;
+    }
+    unlink qw(file.aux file.log file.tex file.spec file.pdf file.out) || warn "ran into proplems unlinking some files!";
+    unlink $c{files}{processing}."$directory/index.html" || die "unable to unlink ".$c{files}{processing}."$directory/index.html";
+    link $c{files}{processing}."/stage3.html","$directory/index.html" || die "unable to link ".$c{files}{processing}."/stage1.html to $directory/index.html";
+}
+$sth->finish();
+$dbh->disconnect;
+
+unlink "$c{run}/make-pdf" || warn "unable to unlink pid file!";

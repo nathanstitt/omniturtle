@@ -1,0 +1,25 @@
+<html>
+<head>
+<title>New Book</title>
+</head>
+<body bgcolor=white>
+
+Your book has now been converted to xml, and is show below.  You may download the raw xml file by clicking <a href="[% xml_file_url %]">here</a> <i>(Internet explorer users may need to right click and select save link as, due to Microsoft's inability to use mime types properly)</i>.
+<p>
+The book has been sceduled for conversion into html, and pdf.  These formats generally take around an hour to complete.  I will email you at [% email %] when they are completed.
+<p>
+You can also observe my progress by going <a href="[% book_base %]">here</a>.
+<center>
+<table border=1 width=85%><tr><td>
+
+<pre>
+
+
+[% INCLUDE $xml_file mytext FILTER html %]
+
+
+
+</pre>
+</td></tr></table>
+</body>
+
