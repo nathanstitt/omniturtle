@@ -1,0 +1,91 @@
+#!/usr/bin/perl -w
+
+use strict;
+use DBI;
+use vars qw(%c $PID);
+use lib "/home/nas/omniturtle/lib";
+use OmniTurtle::Config;
+use OmniTurtle::ScriptUtils;
+use Mail::Sendmail;
+use Getopt::Std;
+use File::Find;
+my $utils=new OmniTurtle::ScriptUtils;
+
+
+*c = \%OmniTurtle::Config::c;
+
+undef $/;
+open (FILE,$c{files}{default_header}) || die "unable to open default html header file ".$c{files}{default_header};
+my $replacement=<FILE>;
+close (FILE);
+
+my %opt = ();
+
+my ($logtable,$sqlstmt,$dsl,$xmlfile,$bookname) = ();
+
+getopt('d', \%opt);
+
+$utils->stage(4);
+
+exit if (!$utils->pidfile("$c{run}/finish-processing"));
+
+my $dbh=$utils->make_database_connection();
+
+$utils->set_type('pending');
+warn 'begin pending' if ($opt{d});
+&finish_processing;
+
+$utils->set_type('live');
+warn 'begin live' if ($opt{d});
+&finish_processing;
+
+$dbh->disconnect;
+
+unlink "$c{run}/finish-processing" || warn "unable to unlink pid file!";
+
+sub finish_processing {
+
+    $sqlstmt=$utils->loop_through();
+    warn $sqlstmt if ($opt{d});
+    my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
+    $sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
+
+    while ( my ($book_id,$directory,$email) = $sth->fetchrow_array ) {
+
+	if ($utils->live){
+
+	    $directory=$utils->directory(\%c,$directory);
+
+	    chdir "$directory/.tmp" || die "unable to chdir to $directory/.tmp";
+	    find(\&files,"$directory" );
+	    `mv *.pdf ../`;
+	    `mv *.html ../`;
+	} else {
+	    my $message = "The document you submitted to omniturtle.com has been processed and is available for you to download at:\n";
+	    $message .= "    http://www.omniturtle.com".$c{url}{tempbooks}."/$directory/";
+	    my %mail = ( To      => $email,
+		      From    => 'nathan@stitt.org',
+		      Subject => 'Your document has been processed',
+		      Message => $message,
+		    );
+	    warn "sending email to $email" if ($opt{d});
+	    sendmail(%mail) or die $Mail::Sendmail::error;
+	    print "OK. Log says:\n", $Mail::Sendmail::log if ($opt{d});
+	}
+	$sqlstmt=$utils->mark_done($book_id,\%c);
+	warn $sqlstmt if ($opt{d});
+
+#	if ( ! $dbh->do($sqlstmt)){
+#	    warn 'sql failure: '.$dbh->errstr;
+#	}
+    }
+}
+
+sub files{
+    my $file = $File::Find::dir.'/'.$_;
+    warn "examining $file" if ($opt{d});
+    if ($file =~ m/html$/){
+	warn "$file matched, rebuilding" if ($opt{d});
+	$utils->make_html_links($file,\$replacement,\%c);
+    }
+}
