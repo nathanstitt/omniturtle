@@ -2,11 +2,11 @@
 <!ENTITY % html "IGNORE">
 <![%html;[
 <!ENTITY % print "IGNORE">
-<!ENTITY docbook.dsl SYSTEM "/usr/lib/sgml/stylesheet/dsssl/docbook/nwalsh/html/docbook.dsl" CDATA dsssl>
+<!ENTITY docbook.dsl SYSTEM "/home/nas/dsssl/html/docbook.dsl" CDATA dsssl>
 ]]>
 <!ENTITY % print "INCLUDE">
 <![%print;[
-<!ENTITY docbook.dsl SYSTEM "/usr/lib/sgml/stylesheet/dsssl/docbook/nwalsh/print/docbook.dsl" CDATA dsssl>
+<!ENTITY docbook.dsl SYSTEM "/home/nas/dsssl/print/docbook.dsl" CDATA dsssl>
 ]]>
 ]>
 
@@ -22,6 +22,9 @@
 ;; ==============================
 ;; customize the print stylesheet
 ;; ==============================
+
+(define %page-number-restart% 
+#f)
 
 (define %page-height%
 279mm)

@@ -172,13 +172,12 @@ sub transform {
 			    print $fh "<section id=\"sect".($c+1)."-".($s+1)."\">\n";
 			    print $fh "<title>".$self->escape($section_title)."</title>\n";
 			    $self->_para($fh,$section);
+			    print $fh "</section>\n";
 			} else {
 			    # SECTION REGEX FAILED
-
 			    $self->_log_error("Failed to match section: ".$self->title_text($self->section($c,$s)));
 			}
 		    }
-		    print $fh "</section>\n";
 		} else {
 		     $self->_para($fh,$chapter);
 		}
@@ -186,11 +185,11 @@ sub transform {
 		# CHAPTER REGEX MATCHED, BUT CHAPTER IS EMPTY
 		$self->_log_error("$chapter_title is empty");
 	    }
+	    print $fh "</chapter>\n";
 	} else {
 	    # CHAPTER REGEX FAILED!
 	    $self->_log_error("Failed to match chapter: ".$self->title_text($self->section($c)));
 	}
-	print $fh "</chapter>\n";
     }
     print $fh "</book>\n";
     $fh->close;
