@@ -6,7 +6,7 @@
 ]]>
 <!ENTITY % print "INCLUDE">
 <![%print;[
-<!ENTITY docbook.dsl SYSTEM "/home/nas/dsssl/print/docbook.dsl" CDATA dsssl>
+<!ENTITY docbook.dsl SYSTEM "/home/nas/nwalsh/print/docbook.dsl" CDATA dsssl>
 ]]>
 ]>
 
