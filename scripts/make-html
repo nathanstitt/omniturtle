@@ -1,71 +1,85 @@
-#!/usr/bin/perl
+#!/usr/bin/perl -w
 
 use strict;
 use DBI;
 use vars qw(%c $PID);
 use lib "/home/nas/omniturtle/lib";
 use OmniTurtle::Config;
+use OmniTurtle::ScriptUtils;
+use Getopt::Std;
 
+my $utils=new OmniTurtle::ScriptUtils;
 
-our($opt_d);
 
 *c = \%OmniTurtle::Config::c;
 
-# A bit of code to make sure we don't trample all over ourselves
-if (-e "$c{run}/make-html"){
-    open (PIDFILE, "$c{run}/make-html") || die "unable to open to pid file $c{run}/make-html";
-    my $running = <PIDFILE>;
-    close PIDFILE;
-    my $still_going=`ps ax|awk  '{ print \$1 }' |grep $running 2>&1`;
-    if (!$still_going){
-	warn "We seem to have met an untimely demise while running earlier.. pid was $running";
-    } else {
-	exit 0;
-    }
-}
+my %opt = ();
 
-open (PIDFILE, ">$c{run}/make-html") || die "unable to write to pid file $c{run}/make-html";
-print PIDFILE $$;
-close PIDFILE;
+my ($logtable,$sqlstmt,$dsl,$xmlfile,$bookname) = ();
 
+getopt('d', \%opt);
 
-my $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "", "") || die "can't connect!";
+$utils->stage(3);
+exit if (!$utils->pidfile("$c{run}/make-html"));
 
-my $sqlstmt="select id,file_location,book_title from books_pending where stage = 3";
-my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
-$sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
+my $dbh=$utils->make_database_connection();
 
-while ( my ($book_id,$directory,$title) = $sth->fetchrow_array ) {
+$utils->set_type('pending');
+warn 'begin pending' if ($opt{d});
+&make_html;
 
-    $title=~s/ /_/g;
-    $title=~s/\W//g;
+$utils->set_type('live');
+warn 'begin live' if ($opt{d});
+&make_html;
 
-    $directory=$c{dir}{tempbooks}."/$directory";
-
-    chdir "$directory/.tmp" || die "unable to chdir to $directory/.tmp";
-    my $command = "openjade -t sgml -i html -c /usr/share/sgml/docbook/dtd/4.1/docbook.cat -d ".$c{dir}{conf}."/pending.dsl#html file.xml 2>&1";
-    my @html=`$command`;
-    if (scalar (@html) < 2){
-	    $sqlstmt="insert into books_pending_log (book_id,error,stage,logged_date,message) values ($book_id,0,3,now(),'converted to html ok')";
-    } else {
-	my $error=undef;
-	foreach (@html) { 
-	    ($error .= $_) =~ s/\'//g;
-	}
-	$sqlstmt="insert into books_pending_log (book_id,error,stage,logged_date,message) values ($book_id,3,3,now(),'$error')";
-    }
-    if ( ! $dbh->do($sqlstmt)){
-	warn $sqlstmt."\n".$dbh->errstr;
-    }
-    $sqlstmt = "update books_pending set stage = 4 where id=$book_id";
-    if ( ! $dbh->do($sqlstmt)){
-	warn $sqlstmt."\n".$dbh->errstr;
-    }
-    `/usr/bin/zip -q file.zip *.html`;
-    unlink "$directory/index.html" || warn "unable to unlink ".$c{files}{processing}."$directory/index.html";
-    link $c{files}{processing}."/stage4.html","$directory/index.html" || warn "unable to link ".$c{files}{processing}."/stage1.html to $directory/index.html";
-}
-$sth->finish();
 $dbh->disconnect;
 
 unlink "$c{run}/make-html" || warn "unable to unlink pid file!";
+
+sub make_html {
+
+    my $dsl=$utils->dsl_file(\%c);
+    $sqlstmt=$utils->loop_through();
+    warn $sqlstmt if ($opt{d});
+    my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
+    $sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
+
+    while ( my ($book_id,$directory,$done_flag) = $sth->fetchrow_array ) {
+	next if ($done_flag);
+
+	$directory=$utils->directory(\%c,$directory);
+
+	warn "rebuilding book id: $book_id in $directory" if ($opt{d});
+
+	$bookname=$utils->book_name($directory);
+
+	$xmlfile=$utils->xml_file($directory);
+	if (!chdir "$directory/.tmp"){
+	    mkdir ("$directory/.tmp") || die "unable to mkdir $directory/.tmp";
+	    chdir "$directory/.tmp" || die "unable to chdir to $directory/.tmp";
+	}
+	my $command = "openjade -t sgml -i html -V xml_file_name=$bookname.xml -V pdf_file_name=$bookname.pdf ";
+	$command.="-c /usr/share/sgml/docbook/dtd/4.1/docbook.cat -d $dsl#html $xmlfile 2>&1" if ($opt{d});
+	warn $command if ($opt{d});
+	`$command`;
+
+	$logtable=$utils->log_table;
+	warn "loging to $logtable" if ($opt{d});
+	$sqlstmt="insert into $logtable (book_id,error,stage,logged_date,message) values ($book_id,0,".$utils->stage.",now(),'converted to html (hopefully) ok')";
+
+	if ( ! $dbh->do($sqlstmt)){
+	    warn $sqlstmt."\n".$dbh->errstr;
+	}
+
+	warn "completed loging, marking as done." if ($opt{d});
+	$sqlstmt=$utils->mark_done($book_id,\%c);
+	warn $sqlstmt if ($opt{d});
+
+	if ( ! $dbh->do($sqlstmt)){
+	    warn 'sql failure: '.$dbh->errstr;
+	}
+    }
+    $sth->finish();
+}
+
+

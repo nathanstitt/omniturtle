@@ -9,17 +9,18 @@ use Cwd;
 use XML::XPath;
 use Getopt::Std;
 
-my %opts = ();
-getopt('f:i:', \%opts);
+my %opt = ();
+getopt('f:i:d', \%opt);
 my ($copyfrom,$sqlstmt);
 
 *c = \%OmniTurtle::Config::c;
 
 my $dbh = DBI->connect("DBI:Pg:dbname=omniturtle", "", "") || die "can't connect!";
 my $directory = getcwd();
+warn "Working Directoryis $directory" if ($opt{d});
 
-if ($opts{i}){
-    my $id=$dbh->quote($opts{i});
+if ($opt{i}){
+    my $id=$dbh->quote($opt{i});
     $sqlstmt="select file_location from books_pending where id = $id limit 1";
     my $sth = $dbh->prepare($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
     $sth->execute() || die "unable to $sqlstmt\n".$dbh->errstr;
@@ -29,10 +30,10 @@ if ($opts{i}){
 	$copyfrom=$c{dir}{tempbooks}."/$copyfrom/.tmp/file.xml";
     } else {
 	$dbh->disconnect();
-	die "$opts{i} doesn't exist in database";
+	die "$opt{i} doesn't exist in database";
     }
-} elsif ($opts{f}) {
-    $copyfrom = "$directory/$opts{f}";
+} elsif ($opt{f}) {
+    $copyfrom = "$directory/$opt{f}";
 } else {
     die "you didn't tell me what to copy from:\n\ti book_id";
 }
@@ -42,13 +43,18 @@ if (! -e $copyfrom){
 }
 
 my $filename=substr($directory,rindex($directory,'/')+1);
+my $command="cp $copyfrom $directory/$filename.xml";
+warn $command if ($opt{d});
+my @output=`$command 2>&1`;
+my $basedir;
 
-my @output=`cp $copyfrom $directory/$filename.xml 2>&1`;
 
-$directory=~s/$c{dir}{books}//g;
-$directory=$dbh->quote($directory);
+($basedir=$directory)=~s/$c{dir}{books}//g;
 
-$sqlstmt="select id from books where location = $directory";
+$basedir=$dbh->quote($basedir);
+
+$sqlstmt="select id from books where location = $basedir";
+warn $sqlstmt if ($opt{d});
 my $exists_flag=$dbh->selectrow_array($sqlstmt);
 if ($exists_flag){
     print  "A book already exists in this location.  I'm marking it to be redone, but will not overwrite it!\n";
@@ -58,6 +64,7 @@ if ($exists_flag){
     exit;
 }
 
+warn "begin XML manip on:$directory/$filename.xml" if ($opt{d});
 my $xp = XML::XPath->new(filename => "$directory/$filename.xml");
 my $title = $dbh->quote($xp->findvalue('/book/bookinfo/title')); # find the title
 my $first_name = $dbh->quote($xp->findvalue('/book/bookinfo/author/firstname'));
@@ -74,8 +81,8 @@ if (!$author_id){
 }
 
 
-$sqlstmt="insert into books (location,redo,title,author,date_submitted) values ($directory,1,$title,$author_id)";
-
+$sqlstmt="insert into books (location,redo,title,author,date_submitted) values ($basedir,1,$title,$author_id,now())";
+warn $sqlstmt if ($opt{d});
 $dbh->do($sqlstmt) || die "unable to $sqlstmt\n".$dbh->errstr;
 
 $dbh->disconnect();
