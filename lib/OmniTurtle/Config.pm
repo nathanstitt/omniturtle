@@ -20,6 +20,7 @@ my $base='/home/nas/omniturtle';
 	      login => 'nas',
 	     },
      url => {
+	     css        => '/css/books.css',
              books	=> '/books',
 	     tempbooks	=> '/books/working',
              img	=> "/images",
@@ -31,6 +32,7 @@ my $base='/home/nas/omniturtle';
               },
      files => {
 	       processing => "$base/html/books/generic-pages",
+	       default_header => "$base/templates/books/default-header.html",
 	      },
      run   =>  "$base/run",
      dsl   =>  "$base/conf/omniturtle.dsl",
